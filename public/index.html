@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Flip7</title>
+<script src="/socket.io/socket.io.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  :root {
+    --bg: #0f0f1a; --card-bg: #1a1a2e; --accent: #e94560;
+    --accent2: #0f3460; --text: #eee; --muted: #888;
+    --green: #44bd63; --gold: #ffd700; --red: #e94560;
+  }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background: var(--bg); color: var(--text);
+    min-height: 100dvh; display: flex; flex-direction: column;
+    overflow-x: hidden;
+  }
+  .container { max-width: 480px; margin: 0 auto; padding: 16px; width: 100%; flex: 1; }
+
+  /* ── Header ── */
+  .header { text-align: center; padding: 20px 0 10px; }
+  .header h1 { font-size: 2.2em; background: linear-gradient(135deg, var(--accent), var(--gold)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .header .sub { color: var(--muted); font-size: 0.85em; margin-top: 4px; }
+
+  /* ── Forms ── */
+  .screen { display: none; }
+  .screen.active { display: block; }
+  .form-group { margin-bottom: 14px; }
+  .form-group label { display: block; font-size: 0.85em; color: var(--muted); margin-bottom: 4px; }
+  .form-group input {
+    width: 100%; padding: 12px 14px; border-radius: 10px; border: 1px solid #333;
+    background: var(--card-bg); color: var(--text); font-size: 1em; outline: none;
+  }
+  .form-group input:focus { border-color: var(--accent); }
+  .btn {
+    width: 100%; padding: 14px; border: none; border-radius: 12px; font-size: 1.05em;
+    font-weight: 600; cursor: pointer; transition: transform 0.1s, opacity 0.2s;
+  }
+  .btn:active { transform: scale(0.97); }
+  .btn-primary { background: linear-gradient(135deg, var(--accent), #c0392b); color: #fff; }
+  .btn-secondary { background: var(--accent2); color: #fff; margin-top: 8px; }
+  .btn-success { background: var(--green); color: #fff; }
+  .btn-small { width: auto; padding: 10px 20px; font-size: 0.9em; }
+  .link-btn { background: none; border: none; color: var(--accent); cursor: pointer; font-size: 0.9em; margin-top: 12px; text-decoration: underline; }
+  .error { color: var(--red); font-size: 0.85em; margin-top: 8px; text-align: center; }
+  .divider { text-align: center; color: var(--muted); margin: 18px 0; font-size: 0.85em; }
+
+  /* ── Lobby ── */
+  .room-code { font-size: 2em; font-weight: 700; letter-spacing: 6px; text-align: center; color: var(--gold); padding: 16px; background: var(--card-bg); border-radius: 12px; margin: 12px 0; }
+  .player-list { list-style: none; padding: 0; }
+  .player-list li {
+    padding: 10px 14px; background: var(--card-bg); border-radius: 8px; margin: 6px 0;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .player-list .host-badge { font-size: 0.75em; background: var(--gold); color: #000; padding: 2px 8px; border-radius: 20px; font-weight: 600; }
+
+  /* ── Game ── */
+  .scoreboard { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+  .score-chip {
+    padding: 6px 10px; background: var(--card-bg); border-radius: 8px; font-size: 0.8em;
+    display: flex; gap: 6px; align-items: center; border: 2px solid transparent;
+  }
+  .score-chip.active { border-color: var(--accent); }
+  .score-chip.me { border-color: var(--gold); }
+  .score-chip .name { max-width: 70px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .score-chip .pts { font-weight: 700; color: var(--gold); }
+
+  .my-hand { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; padding: 16px 0; min-height: 100px; }
+  .card {
+    width: 60px; height: 85px; border-radius: 10px; display: flex; align-items: center;
+    justify-content: center; font-weight: 700; font-size: 1.3em;
+    box-shadow: 0 3px 10px rgba(0,0,0,0.3); transition: transform 0.3s;
+    position: relative;
+  }
+  .card.number { background: linear-gradient(145deg, #1e3a5f, #16213e); color: #fff; border: 2px solid #2a5a8a; }
+  .card.flip { background: linear-gradient(145deg, #2d6a4f, #1b4332); color: #a7f3d0; border: 2px solid #52b788; }
+  .card.x2 { background: linear-gradient(145deg, #7c2d12, #5a1a08); color: var(--gold); border: 2px solid #c2410c; }
+  .card.hidden-card { background: linear-gradient(145deg, #333, #222); color: #555; border: 2px solid #444; }
+  .card.bust { border-color: var(--red); opacity: 0.7; }
+  .card-label { position: absolute; top: 3px; left: 6px; font-size: 0.45em; color: inherit; opacity: 0.7; }
+  .card-new { animation: cardPop 0.35s ease-out; }
+  @keyframes cardPop { 0% { transform: scale(0) rotateY(180deg); } 100% { transform: scale(1) rotateY(0deg); } }
+
+  .hand-info { text-align: center; padding: 8px; }
+  .hand-score { font-size: 1.5em; font-weight: 700; }
+  .hand-status { font-size: 0.85em; color: var(--muted); }
+
+  .action-bar { display: flex; gap: 10px; padding: 14px 0; }
+  .action-bar .btn { flex: 1; }
+
+  .round-label { text-align: center; font-size: 0.9em; color: var(--muted); margin-bottom: 6px; }
+  .turn-banner { text-align: center; padding: 10px; font-size: 1.1em; font-weight: 600; color: var(--gold); }
+
+  /* ── Others' hands ── */
+  .others { margin-top: 12px; }
+  .other-player { background: var(--card-bg); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
+  .other-header { display: flex; justify-content: space-between; font-size: 0.9em; margin-bottom: 6px; }
+  .other-cards { display: flex; gap: 4px; flex-wrap: wrap; }
+  .mini-card {
+    width: 32px; height: 44px; border-radius: 6px; display: flex; align-items: center;
+    justify-content: center; font-size: 0.7em; font-weight: 700;
+  }
+  .mini-card.number { background: #16213e; border: 1px solid #2a5a8a; color: #fff; }
+  .mini-card.flip { background: #1b4332; border: 1px solid #52b788; color: #a7f3d0; }
+  .mini-card.x2 { background: #5a1a08; border: 1px solid #c2410c; color: var(--gold); }
+  .mini-card.hidden-card { background: #222; border: 1px solid #444; color: #555; }
+
+  /* ── Round End / Game Over ── */
+  .result-card { background: var(--card-bg); border-radius: 14px; padding: 20px; margin: 12px 0; text-align: center; }
+  .result-card h2 { font-size: 1.5em; margin-bottom: 10px; }
+  .result-table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+  .result-table th, .result-table td { padding: 8px; text-align: left; border-bottom: 1px solid #333; font-size: 0.9em; }
+  .result-table th { color: var(--muted); font-weight: 400; }
+
+  /* ── Leaderboard ── */
+  .leaderboard-card { background: var(--card-bg); border-radius: 14px; padding: 16px; margin: 12px 0; }
+  .leaderboard-card h3 { text-align: center; margin-bottom: 10px; color: var(--gold); }
+
+  /* ── Utility ── */
+  .mt-12 { margin-top: 12px; }
+  .text-center { text-align: center; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <h1>Flip7</h1>
+    <p class="sub">Private • Push Your Luck</p>
+  </div>
+
+  <!-- Auth Screen -->
+  <div id="auth-screen" class="screen active">
+    <div id="login-form">
+      <div class="form-group"><label>Username</label><input id="login-user" type="text" autocomplete="username"></div>
+      <div class="form-group"><label>Password</label><input id="login-pass" type="password" autocomplete="current-password"></div>
+      <button class="btn btn-primary" onclick="login()">Login</button>
+      <button class="link-btn" onclick="toggleAuth()">Don't have an account? Register</button>
+      <div id="login-error" class="error"></div>
+    </div>
+    <div id="register-form" class="hidden">
+      <div class="form-group"><label>Display Name</label><input id="reg-name" type="text"></div>
+      <div class="form-group"><label>Username</label><input id="reg-user" type="text" autocomplete="username"></div>
+      <div class="form-group"><label>Password</label><input id="reg-pass" type="password" autocomplete="new-password"></div>
+      <button class="btn btn-primary" onclick="register()">Create Account</button>
+      <button class="link-btn" onclick="toggleAuth()">Already have an account? Login</button>
+      <div id="reg-error" class="error"></div>
+    </div>
+  </div>
+
+  <!-- Menu Screen -->
+  <div id="menu-screen" class="screen">
+    <p class="text-center" style="margin-bottom:16px;">Welcome, <strong id="welcome-name"></strong>!</p>
+    <button class="btn btn-primary" onclick="createRoom()">Create Room</button>
+    <div class="divider">— or —</div>
+    <div class="form-group"><label>Room Code</label><input id="join-code" type="text" maxlength="5" placeholder="ABCDE" style="text-transform:uppercase; text-align:center; letter-spacing:4px; font-size:1.3em;"></div>
+    <button class="btn btn-secondary" onclick="joinRoom()">Join Room</button>
+    <div id="menu-error" class="error"></div>
+    <div class="leaderboard-card mt-12">
+      <h3>🏆 Leaderboard</h3>
+      <table class="result-table" id="leaderboard-table"><thead><tr><th>Player</th><th>Wins</th><th>Played</th><th>Best Round</th></tr></thead><tbody></tbody></table>
+    </div>
+    <button class="link-btn" onclick="logout()" style="display:block;text-align:center;">Logout</button>
+  </div>
+
+  <!-- Lobby Screen -->
+  <div id="lobby-screen" class="screen">
+    <p class="text-center" style="font-size:0.9em;color:var(--muted);">Share this code with friends:</p>
+    <div class="room-code" id="lobby-code"></div>
+    <ul class="player-list" id="lobby-players"></ul>
+    <button class="btn btn-success mt-12 hidden" id="start-btn" onclick="startGame()">Start Game</button>
+    <p id="lobby-wait" class="text-center mt-12" style="color:var(--muted);font-size:0.9em;">Waiting for host to start...</p>
+  </div>
+
+  <!-- Game Screen -->
+  <div id="game-screen" class="screen">
+    <div class="round-label">Round <span id="round-num">1</span> • <span id="cards-left">44</span> cards left • Target: <span id="target-score">200</span></div>
+    <div class="scoreboard" id="scoreboard"></div>
+    <div class="turn-banner" id="turn-banner"></div>
+    <div class="hand-info">
+      <div class="hand-score">Score: <span id="my-score">0</span></div>
+      <div class="hand-status" id="my-status"></div>
+    </div>
+    <div class="my-hand" id="my-hand"></div>
+    <div class="action-bar" id="action-bar">
+      <button class="btn btn-primary" id="flip-btn" onclick="flipCard()">🃏 Flip!</button>
+      <button class="btn btn-secondary" id="stop-btn" onclick="stop()">✋ Stop</button>
+    </div>
+    <div class="others" id="others-area"></div>
+  </div>
+
+  <!-- Round End Screen -->
+  <div id="roundend-screen" class="screen">
+    <div class="result-card">
+      <h2 id="round-result-title">Round Over</h2>
+      <table class="result-table"><thead><tr><th>Player</th><th>Round</th><th>Total</th></tr></thead><tbody id="round-results"></tbody></table>
+    </div>
+    <button class="btn btn-primary hidden" id="next-round-btn" onclick="nextRound()">Next Round</button>
+    <p id="round-wait" class="text-center mt-12" style="color:var(--muted);font-size:0.9em;">Waiting for host...</p>
+  </div>
+
+  <!-- Game Over Screen -->
+  <div id="gameover-screen" class="screen">
+    <div class="result-card">
+      <h2 style="color:var(--gold);">🏆 Game Over!</h2>
+      <p id="winner-text" style="font-size:1.2em;margin:10px 0;"></p>
+      <table class="result-table"><thead><tr><th>Rank</th><th>Player</th><th>Score</th></tr></thead><tbody id="final-results"></tbody></table>
+    </div>
+    <button class="btn btn-primary hidden" id="new-game-btn" onclick="newGame()">New Game</button>
+    <button class="btn btn-secondary mt-12" onclick="backToMenu()">Leave Room</button>
+  </div>
+</div>
+
+<script>
+// ─── State ───
+let token = localStorage.getItem("flip7_token");
+let currentUser = null;
+let socket = null;
+let roomCode = null;
+let gameState = null;
+
+// ─── Auth ───
+function toggleAuth() {
+  document.getElementById("login-form").classList.toggle("hidden");
+  document.getElementById("register-form").classList.toggle("hidden");
+}
+
+async function login() {
+  const username = document.getElementById("login-user").value.trim();
+  const password = document.getElementById("login-pass").value;
+  try {
+    const res = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username, password }) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error);
+    token = data.token;
+    currentUser = data.user;
+    localStorage.setItem("flip7_token", token);
+    connectSocket();
+    showScreen("menu");
+  } catch (e) { document.getElementById("login-error").textContent = e.message; }
+}
+
+async function register() {
+  const displayName = document.getElementById("reg-name").value.trim();
+  const username = document.getElementById("reg-user").value.trim();
+  const password = document.getElementById("reg-pass").value;
+  try {
+    const res = await fetch("/api/register", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username, password, displayName }) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error);
+    token = data.token;
+    currentUser = data.user;
+    localStorage.setItem("flip7_token", token);
+    connectSocket();
+    showScreen("menu");
+  } catch (e) { document.getElementById("reg-error").textContent = e.message; }
+}
+
+function logout() {
+  token = null; currentUser = null;
+  localStorage.removeItem("flip7_token");
+  if (socket) socket.disconnect();
+  showScreen("auth");
+}
+
+// ─── Socket ───
+function connectSocket() {
+  socket = io({ auth: { token } });
+  socket.on("connect_error", (err) => {
+    console.error("Socket auth failed:", err.message);
+    logout();
+  });
+  socket.on("room_update", (state) => {
+    gameState = state;
+    renderGame();
+  });
+  socket.on("error_msg", (msg) => alert(msg));
+  document.getElementById("welcome-name").textContent = currentUser.displayName;
+  loadLeaderboard();
+}
+
+// ─── Rooms ───
+function createRoom() {
+  socket.emit("create_room", (res) => {
+    if (res.success) { roomCode = res.code; showScreen("lobby"); }
+    else document.getElementById("menu-error").textContent = res.error;
+  });
+}
+
+function joinRoom() {
+  const code = document.getElementById("join-code").value.trim().toUpperCase();
+  if (!code) return;
+  socket.emit("join_room", code, (res) => {
+    if (res.success) { roomCode = res.code; showScreen("lobby"); }
+    else document.getElementById("menu-error").textContent = res.error;
+  });
+}
+
+function startGame() { socket.emit("start_game", roomCode); }
+function flipCard() { socket.emit("flip_card", roomCode); }
+function stop() { socket.emit("stop", roomCode); }
+function nextRound() { socket.emit("next_round", roomCode); }
+function newGame() { socket.emit("new_game", roomCode); }
+function backToMenu() { roomCode = null; gameState = null; showScreen("menu"); loadLeaderboard(); }
+
+// ─── Rendering ───
+function showScreen(name) {
+  document.querySelectorAll(".screen").forEach(s => s.classList.remove("active"));
+  document.getElementById(name + "-screen").classList.add("active");
+}
+
+function renderGame() {
+  if (!gameState) return;
+  const s = gameState;
+  const isHost = s.myId === s.players.find(p => p.isHost)?.id;
+  const me = s.players.find(p => p.id === s.myId);
+  const others = s.players.filter(p => p.id !== s.myId);
+
+  if (s.state === "lobby") {
+    showScreen("lobby");
+    document.getElementById("lobby-code").textContent = s.code;
+    const list = document.getElementById("lobby-players");
+    list.innerHTML = s.players.map(p => `<li>${p.displayName} ${p.isHost ? '<span class="host-badge">HOST</span>' : ''}</li>`).join("");
+    document.getElementById("start-btn").classList.toggle("hidden", !isHost);
+    document.getElementById("lobby-wait").classList.toggle("hidden", isHost);
+    return;
+  }
+
+  if (s.state === "playing") {
+    showScreen("game");
+    document.getElementById("round-num").textContent = s.roundNum;
+    document.getElementById("cards-left").textContent = s.cardsLeft;
+    document.getElementById("target-score").textContent = s.targetScore;
+
+    // Scoreboard chips
+    const sb = document.getElementById("scoreboard");
+    sb.innerHTML = s.players.map(p => {
+      let cls = "score-chip";
+      if (p.id === s.currentTurnId) cls += " active";
+      if (p.id === s.myId) cls += " me";
+      return `<div class="${cls}"><span class="name">${p.displayName}</span><span class="pts">${p.totalScore}</span></div>`;
+    }).join("");
+
+    // Turn banner
+    const tb = document.getElementById("turn-banner");
+    const isMyTurn = s.currentTurnId === s.myId;
+    if (me.busted) tb.textContent = "💥 You busted!";
+    else if (me.stopped) tb.textContent = "✋ You stopped — waiting for others";
+    else if (isMyTurn) tb.textContent = "🎯 Your turn!";
+    else { const cp = s.players.find(p => p.id === s.currentTurnId); tb.textContent = `⏳ ${cp?.displayName}'s turn...`; }
+
+    // My hand
+    const hand = document.getElementById("my-hand");
+    hand.innerHTML = (me.cards || []).map((c, i) => renderCard(c, i === me.cards.length - 1 && me.busted)).join("");
+    document.getElementById("my-score").textContent = me.roundScore ?? 0;
+    document.getElementById("my-status").textContent = me.busted ? "BUSTED" : me.stopped ? "STOPPED" : `${(me.cards || []).length}/7 cards`;
+
+    // Actions
+    const ab = document.getElementById("action-bar");
+    const canAct = isMyTurn && !me.stopped && !me.busted;
+    document.getElementById("flip-btn").disabled = !canAct;
+    document.getElementById("stop-btn").disabled = !canAct;
+    document.getElementById("flip-btn").style.opacity = canAct ? 1 : 0.4;
+    document.getElementById("stop-btn").style.opacity = canAct ? 1 : 0.4;
+
+    // Others
+    const oa = document.getElementById("others-area");
+    oa.innerHTML = others.map(p => {
+      const status = p.busted ? '<span style="color:var(--red)">BUST</span>' : p.stopped ? '<span style="color:var(--green)">STOPPED ('+p.roundScore+')</span>' : `${p.cardCount} cards`;
+      const cards = (p.cards || []).map(c => renderMiniCard(c)).join("");
+      return `<div class="other-player"><div class="other-header"><span>${p.displayName}</span><span>${status}</span></div><div class="other-cards">${cards}</div></div>`;
+    }).join("");
+    return;
+  }
+
+  if (s.state === "roundEnd") {
+    showScreen("roundend");
+    document.getElementById("round-result-title").textContent = `Round ${s.roundNum} Results`;
+    const tbody = document.getElementById("round-results");
+    const sorted = [...s.players].sort((a, b) => (b.roundScore || 0) - (a.roundScore || 0));
+    tbody.innerHTML = sorted.map(p => {
+      const rs = p.busted ? '<span style="color:var(--red)">BUST (0)</span>' : p.roundScore;
+      return `<tr><td>${p.displayName}${p.id===s.myId?' (you)':''}</td><td>${rs}</td><td>${p.totalScore}</td></tr>`;
+    }).join("");
+    document.getElementById("next-round-btn").classList.toggle("hidden", !isHost);
+    document.getElementById("round-wait").classList.toggle("hidden", isHost);
+    return;
+  }
+
+  if (s.state === "gameOver") {
+    showScreen("gameover");
+    const sorted = [...s.players].sort((a, b) => b.totalScore - a.totalScore);
+    document.getElementById("winner-text").textContent = `${sorted[0].displayName} wins with ${sorted[0].totalScore} points!`;
+    const tbody = document.getElementById("final-results");
+    tbody.innerHTML = sorted.map((p, i) => {
+      const medal = i === 0 ? "🥇" : i === 1 ? "🥈" : i === 2 ? "🥉" : (i + 1);
+      return `<tr><td>${medal}</td><td>${p.displayName}${p.id===s.myId?' (you)':''}</td><td>${p.totalScore}</td></tr>`;
+    }).join("");
+    document.getElementById("new-game-btn").classList.toggle("hidden", !isHost);
+    return;
+  }
+}
+
+function renderCard(c, isBust) {
+  if (c.type === "hidden") return `<div class="card hidden-card">?</div>`;
+  let cls = `card ${c.type}`;
+  if (isBust) cls += " bust";
+  let label = "", val = "";
+  if (c.type === "number") { label = "NUM"; val = c.value; }
+  else if (c.type === "flip") { label = "FLIP"; val = "F"; }
+  else if (c.type === "x2") { label = "MULT"; val = "×2"; }
+  return `<div class="${cls} card-new"><span class="card-label">${label}</span>${val}</div>`;
+}
+
+function renderMiniCard(c) {
+  if (c.type === "hidden") return `<div class="mini-card hidden-card">?</div>`;
+  let val = "";
+  if (c.type === "number") val = c.value;
+  else if (c.type === "flip") val = "F";
+  else if (c.type === "x2") val = "×2";
+  return `<div class="mini-card ${c.type}">${val}</div>`;
+}
+
+async function loadLeaderboard() {
+  try {
+    const res = await fetch("/api/leaderboard");
+    const data = await res.json();
+    const tbody = document.querySelector("#leaderboard-table tbody");
+    tbody.innerHTML = data.map(r => `<tr><td>${r.display_name}</td><td>${r.games_won}</td><td>${r.games_played}</td><td>${r.highest_round_score}</td></tr>`).join("");
+  } catch (e) { console.error(e); }
+}
+
+// ─── Auto-login if token exists ───
+(async function init() {
+  if (token) {
+    try {
+      const payload = JSON.parse(atob(token.split(".")[1]));
+      if (payload.exp * 1000 < Date.now()) throw new Error("expired");
+      currentUser = { id: payload.id, username: payload.username, displayName: payload.displayName };
+      connectSocket();
+      showScreen("menu");
+    } catch { logout(); }
+  }
+})();
+</script>
+</body>
+</html>
